@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Calo">
+<meta name="theme-color" content="#f5f6f8">
+<title>Sổ calo</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#14171f;--mute:#737a87;--line:#e8eaee;--good:#16a366;--over:#ee7b1d;--blue:#2f6bff}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:480px;margin:auto;padding:calc(env(safe-area-inset-top) + 16px) 16px 140px}
+h1{font-size:22px}h2{font-size:15px;margin-bottom:10px}
+.card{background:var(--card);border-radius:20px;padding:16px;margin-top:12px;box-shadow:0 1px 3px #0000000d}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mute{color:var(--mute);font-size:13px}.big{font-size:28px;font-weight:700}
+.good{color:var(--good)}.over{color:var(--over)}
+button,input,select{font:inherit;color:inherit}
+button{border:0;background:none;cursor:pointer}
+.btn{background:var(--blue);color:#fff;border-radius:12px;padding:12px 18px;font-weight:600;width:100%;margin-top:12px}
+.arrow{font-size:22px;padding:4px 14px;color:var(--blue)}.arrow:disabled{opacity:.25}
+input,select{width:100%;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;margin-top:6px}
+label{display:block;margin-top:10px;font-size:14px}
+.ring{display:block;width:230px;margin:4px auto}
+ul{list-style:none;padding:0}li{display:flex;gap:8px;padding:10px 0;border-top:1px solid var(--line)}li span:first-child{flex:1}
+li button{color:var(--mute)}
+.fab{position:fixed;right:max(20px,calc(50% - 220px));bottom:calc(env(safe-area-inset-bottom) + 84px);width:58px;height:58px;border-radius:50%;background:var(--blue);color:#fff;font-size:30px;box-shadow:0 6px 16px #2f6bff55}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;max-width:160px;padding:16px;color:var(--mute)}nav button.on{color:var(--blue);font-weight:700}
+dialog{border:0;border-radius:20px;padding:20px;width:min(92vw,380px);margin:auto;color:var(--ink)}dialog::backdrop{background:#0006}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 0;text-align:right;border-top:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}th{color:var(--mute);font-weight:500;border-top:0}
+svg text{font-size:11px;fill:var(--mute)}
+.seg{display:flex;background:var(--line);border-radius:12px;padding:3px;margin-top:12px}
+.seg button{flex:1;padding:8px;border-radius:10px}.seg button.on{background:#fff;font-weight:600}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+<script>
+const $ = (s) => document.querySelector(s);
+const store = {
+  get(){ try { return localStorage.getItem('pw') || '' } catch { return this.v || '' } },
+  set(v){ this.v = v; try { localStorage.setItem('pw', v) } catch {} }
+};
+let data, tab = 'day', sel, range = 7;
+
+const fmt = (n) => Math.round(n).toLocaleString('vi-VN');
+const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
+const cls = (n) => n > 0 ? 'over' : 'good';
+const esc = (s) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+const short = (d) => d.slice(8) + '/' + d.slice(5, 7);
+
+function info(day) {
+  const d = data.days.find(x => x.day === day);
+  const meals = d?.meals || [];
+  const eaten = meals.reduce((s, m) => s + m.kcal, 0);
+  const resting = d?.resting_kcal ?? data.settings.resting_kcal;
+  const active = d?.active_kcal || 0;
+  return { day, meals, eaten, resting, active, burned: resting + active, diff: eaten - resting - active, logged: meals.length > 0 };
+}
+
+async function api(body) {
+  const r = await fetch('/api/data', {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + encodeURIComponent(store.get()), 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { login(); throw new Error('401'); }
+  if (!r.ok) throw new Error(j.error || 'Không kết nối được máy chủ');
+  return j;
+}
+
+async function load() {
+  try {
+    const next = await api();
+    if (!sel || (data && sel === data.today)) sel = next.today;
+    data = next;
+    if (!data.settings.resting_kcal) tab = 'settings';
+    render();
+  } catch (e) {
+    if (e.message !== '401') $('#app').innerHTML = `<div class="card">${esc(e.message)}<button class="btn" onclick="load()">Thử lại</button></div>`;
+  }
+}
+async function send(body) {
+  try { await api(body); await load(); return true; }
+  catch (e) { if (e.message !== '401') alert(e.message); return false; }
+}
+
+function login() {
+  $('#app').innerHTML = `<form class="card" id="f"><h1>Sổ calo</h1><label>Mật khẩu<input type="password" id="pw" required autocomplete="current-password"></label><button class="btn">Vào</button></form>`;
+  $('#f').onsubmit = (e) => { e.preventDefault(); store.set($('#pw').value); load(); };
+}
+
+function modal(title, fields, onSave) {
+  const d = $('#dlg');
+  d.innerHTML = `<form><h2>${title}</h2>${fields}<button class="btn">Lưu</button><button type="button" id="x" style="width:100%;padding:10px" class="mute">Hủy</button></form>`;
+  d.querySelector('#x').onclick = () => d.close();
+  d.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = e.target.querySelector('.btn'); b.disabled = true;
+    if (await onSave(Object.fromEntries(new FormData(e.target)))) d.close(); else b.disabled = false;
+  };
+  d.showModal();
+}
+const addMeal = () => modal('Thêm calo ăn vào',
+  `<label>Số calo<input name="kcal" type="number" inputmode="numeric" min="1" max="10000" required autofocus></label><label>Món (không bắt buộc)<input name="name" maxlength="80" placeholder="Bữa trưa"></label>`,
+  (v) => send({ action: 'addMeal', day: sel, ...v }));
+const editActive = () => modal('Calo vận động',
+  `<label>Tổng calo vận động trong ngày<input name="kcal" type="number" inputmode="numeric" min="0" max="10000" value="${info(sel).active}" required></label>`,
+  (v) => send({ action: 'setActive', day: sel, ...v }));
+const delMeal = (id) => confirm('Xóa mục này?') && send({ action: 'deleteMeal', id });
+
+function dayView() {
+  const x = info(sel), C = 2 * Math.PI * 92;
+  const part = x.burned ? Math.min(x.eaten / x.burned, 1) : 0;
+  const color = x.diff > 0 ? 'var(--over)' : 'var(--good)';
+  const week = [...Array(7)].map((_, i) => info(addDays(sel, i - 6)));
+  const max = Math.max(500, ...week.filter(d => d.logged).map(d => Math.abs(d.diff)));
+  const bars = week.map((d, i) => {
+    const h = d.logged ? Math.abs(d.diff) / max * 52 : 0, cx = 24 + i * 48;
+    return `${d.logged ? `<rect x="${cx - 11}" y="${d.diff > 0 ? 72 - h : 72}" width="22" height="${h}" rx="4" fill="var(--${cls(d.diff)})"/>
+      <text x="${cx}" y="${d.diff > 0 ? 68 - h : 83 + h}" text-anchor="middle">${signed(d.diff)}</text>` : ''}
+      <text x="${cx}" y="150" text-anchor="middle">${short(d.day)}</text>`;
+  }).join('');
+  return `
+  <div class="row"><button class="arrow" aria-label="Ngày trước" onclick="sel=addDays(sel,-1);render()">‹</button>
+    <h1>${sel === data.today ? 'Hôm nay' : short(sel)}</h1>
+    <button class="arrow" aria-label="Ngày sau" ${sel >= data.today ? 'disabled' : ''} onclick="sel=addDays(sel,1);render()">›</button></div>
+  <div class="card">
+    <svg class="ring" viewBox="0 0 220 220">
+      <circle cx="110" cy="110" r="92" fill="none" stroke="var(--line)" stroke-width="18"/>
+      ${part ? `<circle cx="110" cy="110" r="92" fill="none" stroke="${color}" stroke-width="18" stroke-linecap="round" stroke-dasharray="${part * C} ${C}" transform="rotate(-90 110 110)"/>` : ''}
+      <text x="110" y="115" text-anchor="middle" style="font-size:${x.logged ? 40 : 18}px;font-weight:700;fill:${x.logged ? color : 'var(--mute)'}">${x.logged ? signed(x.diff) : 'Chưa nhập'}</text>
+      <text x="110" y="140" text-anchor="middle" style="font-size:13px">${x.logged ? (x.diff > 0 ? 'kcal dư' : x.diff < 0 ? 'kcal âm' : 'cân bằng') : 'bấm + để thêm'}</text>
+    </svg>
+  </div>
+  <div class="two">
+    <button class="card" onclick="addMeal()"><div class="mute">Ăn vào</div><div class="big">${fmt(x.eaten)}</div><div class="mute">kcal</div></button>
+    <button class="card" onclick="editActive()"><div class="mute">Đốt ra</div><div class="big">${fmt(x.burned)}</div><div class="mute">nghỉ ${fmt(x.resting)} + vận động ${fmt(x.active)}</div></button>
+  </div>
+  <div class="card"><h2>Đã ăn</h2><ul>${x.meals.length ? [...x.meals].sort((a, b) => a.id - b.id).map(m =>
+    `<li><span>${esc(m.name || 'Không tên')}</span><span>${fmt(m.kcal)} kcal</span><button aria-label="Xóa" onclick="delMeal(${Number(m.id)})">✕</button></li>`).join('') : '<li class="mute">Chưa có mục nào</li>'}</ul></div>
+  <div class="card"><h2>7 ngày</h2><svg viewBox="0 0 336 156" width="100%"><line x1="0" x2="336" y1="72" y2="72" stroke="var(--line)"/>${bars}</svg>
+    <div class="mute">Cột hướng lên là dư, hướng xuống là âm.</div></div>
+  <button class="fab" aria-label="Thêm calo" onclick="addMeal()">+</button>`;
+}
+
+function sumView() {
+  const from = addDays(data.today, 1 - range);
+  const list = data.days.filter(d => d.day >= from && d.day <= data.today && d.meals.length)
+    .map(d => info(d.day)).sort((a, b) => a.day.localeCompare(b.day));
+  const total = list.reduce((s, d) => s + d.diff, 0);
+  const best = list.reduce((b, d) => !b || d.diff < b.diff ? d : b, null);
+  let run = 0;
+  const pts = [0, ...list.map(d => run += d.diff)];
+  const lo = Math.min(...pts), span = (Math.max(...pts) - lo) || 1;
+  const xy = pts.map((v, i) => `${4 + i / (pts.length - 1 || 1) * 328},${96 - (v - lo) / span * 88}`).join(' ');
+  return `<h1>Tổng kết</h1>
+  <div class="seg"><button class="${range === 7 ? 'on' : ''}" onclick="range=7;render()">7 ngày</button><button class="${range === 30 ? 'on' : ''}" onclick="range=30;render()">30 ngày</button></div>
+  ${!list.length ? '<div class="card mute">Chưa có ngày nào nhập calo ăn vào.</div>' : `
+  <div class="card"><div class="mute">Tổng chênh lệch, ${list.length} ngày đã nhập</div><div class="big ${cls(total)}">${signed(total)} kcal</div>
+    <div class="mute">Trung bình ${signed(total / list.length)} kcal/ngày · Ngày thấp nhất ${short(best.day)} (${signed(best.diff)})</div></div>
+  <div class="card"><h2>Xu hướng cộng dồn</h2><svg viewBox="0 0 336 104" width="100%"><polyline points="${xy}" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
+  <div class="card"><table><tr><th>Ngày</th><th>Ăn</th><th>Đốt</th><th>Chênh</th></tr>${[...list].reverse().map(d =>
+    `<tr><td>${short(d.day)}</td><td>${fmt(d.eaten)}</td><td>${fmt(d.burned)}</td><td class="${cls(d.diff)}">${signed(d.diff)}</td></tr>`).join('')}</table></div>`}`;
+}
+
+function settingsView() {
+  const s = data.settings;
+  return `<h1>Cài đặt</h1>
+  <form class="card" id="set">
+    <label>Giới tính<select name="sex" required><option value="">Chọn</option><option value="male" ${s.sex === 'male' ? 'selected' : ''}>Nam</option><option value="female" ${s.sex === 'female' ? 'selected' : ''}>Nữ</option></select></label>
+    <label>Cân nặng (kg)<input name="weight_kg" type="number" step="0.1" min="25" max="300" value="${s.weight_kg ?? ''}" required></label>
+    <label>Chiều cao (cm)<input name="height_cm" type="number" min="100" max="250" value="${s.height_cm ?? ''}" required></label>
+    <label>Tuổi<input name="age" type="number" min="18" max="110" value="${s.age ?? ''}" required></label>
+    <button class="btn">Lưu</button>
+  </form>
+  <div class="card"><div class="mute">Calo nghỉ mỗi ngày (ước tính)</div><div class="big">${fmt(s.resting_kcal)} kcal</div></div>`;
+}
+
+function render() {
+  const views = { day: dayView, sum: sumView, settings: settingsView };
+  $('#app').innerHTML = views[tab]() + `<nav>${[['day','Hôm nay'],['sum','Tổng kết'],['settings','Cài đặt']].map(([k, t]) =>
+    `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';render()">${t}</button>`).join('')}</nav>`;
+  const f = $('#set');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (await send({ action: 'saveSettings', ...Object.fromEntries(new FormData(f)) })) { tab = 'day'; render(); }
+  };
+}
+
+document.addEventListener('visibilitychange', () => !document.hidden && data && !$('#dlg').open && load());
+store.get() ? load() : login();
+</script>
+</body>
+</html>
