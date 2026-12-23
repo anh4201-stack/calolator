@@ -21,11 +21,7 @@ export default async function handler(req, res) {
   if (image) parts.push({ inline_data: { mime_type: 'image/jpeg', data: image } });
 
   try {
-    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const body = JSON.stringify({
         contents: [{ role: 'user', parts }],
         generationConfig: {
           responseMimeType: 'application/json',
@@ -35,11 +31,27 @@ export default async function handler(req, res) {
               required: ['name', 'kcal', 'protein', 'fat', 'carb'] },
           },
         },
-      }),
-    });
-    if (!r.ok) {
-      console.error(r.status, await r.text());
-      return res.status(502).json({ error: r.status === 429 ? 'Hết lượt miễn phí, thử lại sau' : `Gemini báo lỗi ${r.status}, xem Logs trên Vercel` });
+      });
+    // Model chính quá tải thì tự thử model dự phòng
+    const models = [...new Set([process.env.GEMINI_MODEL || 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'])];
+    let r, status = 503;
+    for (const model of models) {
+      try {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+          body, signal: AbortSignal.timeout(18000),
+        });
+      } catch (e) { console.error(model, e.name); r = undefined; status = 503; continue; }
+      if (r.ok) break;
+      status = r.status;
+      console.error(model, status, await r.text());
+      if (![404, 429, 500, 502, 503, 504].includes(status)) break;
+    }
+    if (!r?.ok) {
+      const error = status === 429 ? 'Hết lượt miễn phí, thử lại sau'
+        : status >= 500 ? 'Gemini đang quá tải, đợi một chút rồi bấm lại'
+        : `Gemini báo lỗi ${status}, xem Logs trên Vercel`;
+      return res.status(502).json({ error });
     }
     const out = (await r.json()).candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
     const items = JSON.parse(out || '[]')
