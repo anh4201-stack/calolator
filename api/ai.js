@@ -5,6 +5,7 @@ const PROMPT = `Bạn ước tính calo món ăn Việt Nam và quốc tế.
 Từ ảnh và/hoặc mô tả, liệt kê từng món hoặc đồ uống người dùng đã ăn.
 "name": tên tiếng Việt kèm khẩu phần bạn giả định, ví dụ "Cơm trắng (1 chén, 150g)".
 "kcal": số nguyên ước tính cho đúng khẩu phần đó.
+"protein", "fat", "carb": số gam ước tính cho khẩu phần đó.
 Ưu tiên khẩu phần người dùng ghi. Nếu không có đồ ăn, trả danh sách rỗng.`;
 
 export default async function handler(req, res) {
@@ -30,7 +31,8 @@ export default async function handler(req, res) {
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'ARRAY',
-            items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, kcal: { type: 'INTEGER' } }, required: ['name', 'kcal'] },
+            items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, kcal: { type: 'INTEGER' }, protein: { type: 'NUMBER' }, fat: { type: 'NUMBER' }, carb: { type: 'NUMBER' } },
+              required: ['name', 'kcal', 'protein', 'fat', 'carb'] },
           },
         },
       }),
@@ -41,7 +43,8 @@ export default async function handler(req, res) {
     }
     const out = (await r.json()).candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
     const items = JSON.parse(out || '[]')
-      .map(i => ({ name: String(i.name || '').slice(0, 80), kcal: Math.round(Number(i.kcal)) }))
+      .map(i => ({ name: String(i.name || '').slice(0, 80), kcal: Math.round(Number(i.kcal)),
+        ...Object.fromEntries(['protein', 'fat', 'carb'].map(k => [k, Math.min(1000, Math.max(0, Math.round(Number(i[k]) || 0)))])) }))
       .filter(i => i.kcal > 0 && i.kcal <= 10000)
       .slice(0, 20);
     return res.json({ items });

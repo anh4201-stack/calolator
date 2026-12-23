@@ -6,14 +6,19 @@ const num = (v, min, max) => {
   return n;
 };
 
+// Macro (gam) là tùy chọn: để trống nghĩa là chưa biết
+const gram = (v) => v === '' || v == null ? null : Math.round(num(v, 0, 1000) * 10) / 10;
+const macros = (i) => ({ protein: gram(i.protein), fat: gram(i.fat), carb: gram(i.carb) });
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (!authorized(req, process.env.APP_PASSWORD)) return res.status(401).json({ error: 'Sai mật khẩu' });
   try {
     if (req.method === 'GET') {
       const [settings] = await db('settings?id=eq.1');
-      const days = await db('days?select=*,meals(id,name,kcal,created_at)&order=day.desc&limit=400');
-      return res.json({ today: today(), settings, days });
+      const days = await db('days?select=*,meals(id,name,kcal,protein,fat,carb,created_at)&order=day.desc&limit=400');
+      const phases = await db('phases?order=start_day.desc');
+      return res.json({ today: today(), settings, days, phases });
     }
     if (req.method !== 'POST') return res.status(405).end();
 
@@ -24,10 +29,10 @@ export default async function handler(req, res) {
     if (b.action === 'addMeal') {
       const kcal = Math.round(num(b.kcal, 1, 10000));
       await ensureDay(b.day);
-      await db('meals', { method: 'POST', body: { day: b.day, name: String(b.name || '').slice(0, 80), kcal } });
+      await db('meals', { method: 'POST', body: { day: b.day, name: String(b.name || '').slice(0, 80), kcal, ...macros(b) } });
     } else if (b.action === 'addMeals') {
       if (!Array.isArray(b.items) || !b.items.length || b.items.length > 20) throw new RangeError('Danh sách món không hợp lệ');
-      const rows = b.items.map(i => ({ day: b.day, name: String(i.name || '').slice(0, 80), kcal: Math.round(num(i.kcal, 1, 10000)) }));
+      const rows = b.items.map(i => ({ day: b.day, name: String(i.name || '').slice(0, 80), kcal: Math.round(num(i.kcal, 1, 10000)), ...macros(i) }));
       await ensureDay(b.day);
       await db('meals', { method: 'POST', body: rows });
     } else if (b.action === 'deleteMeal') {
@@ -42,6 +47,19 @@ export default async function handler(req, res) {
       await db('settings?id=eq.1', { method: 'PATCH', body: { sex: b.sex, weight_kg: w, height_cm: h, age: a, resting_kcal: resting } });
       // Cập nhật hôm nay và các ngày chưa có calo nghỉ; ngày cũ giữ nguyên
       await db(`days?or=(day.eq.${today()},resting_kcal.eq.0)`, { method: 'PATCH', body: { resting_kcal: resting } });
+    } else if (b.action === 'savePhase') {
+      const end = b.end_day || null;
+      if (!isDay(b.start_day) || (end && (!isDay(end) || end < b.start_day))) throw new RangeError('Ngày không hợp lệ');
+      if (!['cut', 'maintain', 'bulk'].includes(b.goal)) throw new RangeError('Chọn mục tiêu');
+      const int = (v, min, max) => Math.round(num(v, min, max));
+      await db('phases?on_conflict=start_day', {
+        method: 'POST', prefer: 'resolution=merge-duplicates',
+        body: { start_day: b.start_day, end_day: end, goal: b.goal, kcal: int(b.kcal, 800, 8000),
+          protein: int(b.protein, 0, 500), fat: int(b.fat, 0, 500), carb: int(b.carb, 0, 1200) },
+      });
+    } else if (b.action === 'deletePhase') {
+      if (!isDay(b.start_day)) throw new RangeError('Ngày không hợp lệ');
+      await db(`phases?start_day=eq.${b.start_day}`, { method: 'DELETE' });
     } else {
       throw new RangeError('Yêu cầu không hợp lệ');
     }
