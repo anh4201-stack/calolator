@@ -8,6 +8,13 @@ Từ ảnh và/hoặc mô tả, liệt kê từng món hoặc đồ uống ngư�
 "protein", "fat", "carb": số gam ước tính cho khẩu phần đó.
 Ưu tiên khẩu phần người dùng ghi. Nếu không có đồ ăn, trả danh sách rỗng.`;
 
+const SUGGEST = `Bạn là người gợi ý bữa ăn cho người Việt.
+Chọn đúng 3 món dễ mua hoặc dễ nấu, ĂN CẢ BA thì tổng xấp xỉ lượng calo và macro còn lại dưới đây.
+Ưu tiên đủ đạm, tổng calo không vượt quá 110% mức còn lại. Định lượng phải thực tế cho một người.
+"name": tên món tiếng Việt. "portion": định lượng cụ thể, ví dụ "150g ức gà luộc" hoặc "2 quả trứng".
+"kcal", "protein", "fat", "carb": ước tính cho đúng định lượng đó.
+Tuân thủ ghi chú về ăn kiêng, dị ứng, sở thích của người dùng.`;
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
   if (!authorized(req, process.env.APP_PASSWORD)) return res.status(401).json({ error: 'Sai mật khẩu' });
@@ -16,8 +23,12 @@ export default async function handler(req, res) {
 
   const text = String(req.body?.text || '').slice(0, 1000).trim();
   const image = typeof req.body?.image === 'string' ? req.body.image : '';
-  if (!text && !image) return res.status(400).json({ error: 'Gửi ảnh hoặc nhập món ăn' });
-  const parts = [{ text: `${PROMPT}\n\nMô tả: ${text || '(chỉ có ảnh)'}` }];
+  const want = req.body?.remaining;
+  if (!want && !text && !image) return res.status(400).json({ error: 'Gửi ảnh hoặc nhập món ăn' });
+  const n = (v) => Math.round(Math.min(8000, Math.max(0, Number(v) || 0)));
+  const parts = [{ text: want
+    ? `${SUGGEST}\n\nCòn lại: ${n(want.kcal)} kcal, đạm ${n(want.protein)} g, carb ${n(want.carb)} g, béo ${n(want.fat)} g.\nGhi chú: ${text || '(không có)'}`
+    : `${PROMPT}\n\nMô tả: ${text || '(chỉ có ảnh)'}` }];
   if (image) parts.push({ inline_data: { mime_type: 'image/jpeg', data: image } });
 
   try {
@@ -27,8 +38,8 @@ export default async function handler(req, res) {
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'ARRAY',
-            items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, kcal: { type: 'INTEGER' }, protein: { type: 'NUMBER' }, fat: { type: 'NUMBER' }, carb: { type: 'NUMBER' } },
-              required: ['name', 'kcal', 'protein', 'fat', 'carb'] },
+            items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, portion: { type: 'STRING' }, kcal: { type: 'INTEGER' }, protein: { type: 'NUMBER' }, fat: { type: 'NUMBER' }, carb: { type: 'NUMBER' } },
+              required: ['name', 'kcal', 'protein', 'fat', 'carb', ...(want ? ['portion'] : [])] },
           },
         },
       });
@@ -55,10 +66,10 @@ export default async function handler(req, res) {
     }
     const out = (await r.json()).candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
     const items = JSON.parse(out || '[]')
-      .map(i => ({ name: String(i.name || '').slice(0, 80), kcal: Math.round(Number(i.kcal)),
+      .map(i => ({ name: String(i.name || '').slice(0, 80), portion: String(i.portion || '').slice(0, 80), kcal: Math.round(Number(i.kcal)),
         ...Object.fromEntries(['protein', 'fat', 'carb'].map(k => [k, Math.min(1000, Math.max(0, Math.round(Number(i[k]) || 0)))])) }))
       .filter(i => i.kcal > 0 && i.kcal <= 10000)
-      .slice(0, 20);
+      .slice(0, want ? 3 : 20);
     return res.json({ items });
   } catch (e) {
     console.error(e);
