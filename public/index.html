@@ -18,11 +18,11 @@ h1{font-size:22px}h2{font-size:15px;margin-bottom:10px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .mute{color:var(--mute);font-size:13px}.big{font-size:28px;font-weight:700}
 .good{color:var(--good)}.over{color:var(--over)}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 button{border:0;background:none;cursor:pointer}
 .btn{background:var(--blue);color:#fff;border-radius:12px;padding:12px 18px;font-weight:600;width:100%;margin-top:12px}
 .arrow{font-size:22px;padding:4px 14px;color:var(--blue)}.arrow:disabled{opacity:.25}
-input,select{font-size:16px;width:100%;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;margin-top:6px}
+input,select,textarea{font-size:16px;width:100%;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;margin-top:6px}
 label{display:block;margin-top:10px;font-size:14px}
 .ring{display:block;width:230px;margin:4px auto}
 ul{list-style:none;padding:0}li{display:flex;gap:8px;padding:10px 0;border-top:1px solid var(--line)}li span:first-child{flex:1}
@@ -30,7 +30,7 @@ li button{color:var(--mute)}
 .fab{position:fixed;right:max(20px,calc(50% - 220px));bottom:calc(env(safe-area-inset-bottom) + 84px);width:58px;height:58px;border-radius:50%;background:var(--blue);color:#fff;font-size:30px;box-shadow:0 6px 16px #2f6bff55}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;max-width:160px;padding:16px;color:var(--mute)}nav button.on{color:var(--blue);font-weight:700}
-dialog{border:0;border-radius:20px;padding:20px;width:min(92vw,380px);margin:auto;color:var(--ink)}dialog::backdrop{background:#0006}
+dialog{max-height:85dvh;overflow:auto;border:0;border-radius:20px;padding:20px;width:min(92vw,380px);margin:auto;color:var(--ink)}dialog::backdrop{background:#0006}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 0;text-align:right;border-top:1px solid var(--line)}
 td:first-child,th:first-child{text-align:left}th{color:var(--mute);font-weight:500;border-top:0}
 svg text{font-size:11px;fill:var(--mute)}
@@ -65,8 +65,8 @@ function info(day) {
   return { day, meals, eaten, resting, active, burned: resting + active, diff: eaten - resting - active, logged: meals.length > 0 };
 }
 
-async function api(body) {
-  const r = await fetch('/api/data', {
+async function api(body, path = '/api/data') {
+  const r = await fetch(path, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + encodeURIComponent(store.get()), 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body)
@@ -117,6 +117,60 @@ const editActive = () => modal('Calo vận động',
   (v) => send({ action: 'setActive', day: sel, ...v }));
 const delMeal = (id) => confirm('Xóa mục này?') && send({ action: 'deleteMeal', id });
 
+// Thu nhỏ ảnh trước khi gửi cho nhẹ
+async function shrink(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.src = url; await img.decode();
+  const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(url);
+  return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+}
+
+function askAI() {
+  const d = $('#dlg'), day = sel;
+  d.innerHTML = `<form><h2>Ước tính bằng AI</h2>
+    <label>Ảnh món ăn<input name="photo" type="file" accept="image/*"></label>
+    <label>Mô tả<textarea name="text" rows="3" maxlength="1000" placeholder="1 tô phở bò, 1 ly cà phê sữa"></textarea></label>
+    <div id="out"></div><button class="btn" id="go">Phân tích</button>
+    <button type="button" id="x" style="width:100%;padding:10px" class="mute">Hủy</button></form>`;
+  const form = d.querySelector('form'), out = d.querySelector('#out'), go = d.querySelector('#go');
+  let items = null;
+  d.querySelector('#x').onclick = () => d.close();
+  // Đổi ảnh hoặc mô tả thì phải phân tích lại
+  const reset = (e) => { if (e.target.name) { items = null; out.innerHTML = ''; go.textContent = 'Phân tích'; } };
+  form.elements.photo.onchange = form.elements.text.oninput = reset;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    try {
+      if (items) {
+        const list = [...out.querySelectorAll('.it')].map(r => ({ name: r.querySelector('.n').value, kcal: r.querySelector('.k').value }))
+          .filter(i => Number(i.kcal) > 0);
+        if (!list.length) throw new Error('Không có món nào để lưu');
+        if (await send({ action: 'addMeals', day, items: list })) d.close();
+        return;
+      }
+      const file = form.elements.photo.files[0], text = form.elements.text.value.trim();
+      if (!file && !text) throw new Error('Chọn ảnh hoặc nhập món ăn');
+      go.textContent = 'Đang phân tích…';
+      const image = file ? await shrink(file) : undefined;
+      const res = await api({ text, image }, '/api/ai');
+      if (!res.items.length) throw new Error('Không nhận ra món ăn, hãy mô tả rõ hơn');
+      items = res.items;
+      out.innerHTML = '<p class="mute" style="margin-top:12px">Số ước tính, sửa lại nếu cần. Xóa trắng ô calo để bỏ món.</p>' + items.map(i =>
+        `<div class="it" style="display:grid;grid-template-columns:1fr 90px;gap:8px"><input class="n" aria-label="Tên món" value="${esc(i.name)}" maxlength="80"><input class="k" aria-label="Calo" type="number" inputmode="numeric" min="1" max="10000" value="${i.kcal}"></div>`).join('');
+      go.textContent = 'Lưu vào ngày ' + short(day);
+    } catch (err) {
+      if (err.message !== '401') alert(err.message);
+      if (!items) go.textContent = 'Phân tích';
+    } finally { go.disabled = false; }
+  };
+  d.showModal();
+}
+
 function dayView() {
   const x = info(sel), C = 2 * Math.PI * 92;
   const part = x.burned ? Math.min(x.eaten / x.burned, 1) : 0;
@@ -145,6 +199,7 @@ function dayView() {
     <button class="card" onclick="addMeal()"><div class="mute">Ăn vào</div><div class="big">${fmt(x.eaten)}</div><div class="mute">kcal</div></button>
     <button class="card" onclick="editActive()"><div class="mute">Đốt ra</div><div class="big">${fmt(x.burned)}</div><div class="mute">nghỉ ${fmt(x.resting)} + vận động ${fmt(x.active)}</div></button>
   </div>
+  <button class="btn" onclick="askAI()">✨ Ước tính bằng AI</button>
   <div class="card"><h2>Đã ăn</h2><ul>${x.meals.length ? [...x.meals].sort((a, b) => a.id - b.id).map(m =>
     `<li><span>${esc(m.name || 'Không tên')}</span><span>${fmt(m.kcal)} kcal</span><button aria-label="Xóa" onclick="delMeal(${Number(m.id)})">✕</button></li>`).join('') : '<li class="mute">Chưa có mục nào</li>'}</ul></div>
   <div class="card"><h2>7 ngày</h2><svg viewBox="0 0 336 156" width="100%"><line x1="0" x2="336" y1="72" y2="72" stroke="var(--line)"/>${bars}</svg>

@@ -18,13 +18,18 @@ export default async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).end();
 
     const b = req.body || {};
-    if (b.action === 'addMeal' || b.action === 'setActive') {
+    if (['addMeal', 'addMeals', 'setActive'].includes(b.action)) {
       if (!isDay(b.day)) throw new RangeError('Ngày không hợp lệ');
     }
     if (b.action === 'addMeal') {
       const kcal = Math.round(num(b.kcal, 1, 10000));
       await ensureDay(b.day);
       await db('meals', { method: 'POST', body: { day: b.day, name: String(b.name || '').slice(0, 80), kcal } });
+    } else if (b.action === 'addMeals') {
+      if (!Array.isArray(b.items) || !b.items.length || b.items.length > 20) throw new RangeError('Danh sách món không hợp lệ');
+      const rows = b.items.map(i => ({ day: b.day, name: String(i.name || '').slice(0, 80), kcal: Math.round(num(i.kcal, 1, 10000)) }));
+      await ensureDay(b.day);
+      await db('meals', { method: 'POST', body: rows });
     } else if (b.action === 'deleteMeal') {
       await db(`meals?id=eq.${Math.trunc(num(b.id, 1, 1e15))}`, { method: 'DELETE' });
     } else if (b.action === 'setActive') {

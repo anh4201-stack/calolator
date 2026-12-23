@@ -26,6 +26,11 @@
 ## 4. Trên iPhone
 Mở link bằng Safari → nút Chia sẻ → **Thêm vào MH chính**.
 
+## AI ước tính calo
+Tạo API key ở https://aistudio.google.com, thêm biến `GEMINI_API_KEY` trên Vercel rồi Redeploy.
+Tùy chọn `GEMINI_MODEL` (mặc định `gemini-3.5-flash`).
+Gói miễn phí: Google được dùng ảnh và nội dung gửi lên để cải thiện sản phẩm.
+
 ## Cho Shortcut (làm sau)
 `POST https://<tên-app>.vercel.app/api/active`
 Header: `Authorization: Bearer <SHORTCUT_TOKEN>`
