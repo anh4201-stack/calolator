@@ -354,23 +354,25 @@ function dayView() {
   <button class="fab" aria-label="Thêm calo" onclick="addMeal()">+</button>`;
 }
 
+// Tổng kết chỉ tính ngày đã kết thúc: n ngày tính đến hôm qua
 function period(n) {
-  const from = addDays(data.today, 1 - n);
+  const to = addDays(data.today, -1), from = addDays(data.today, -n);
   const days = [...Array(n)].map((_, i) => info(addDays(from, i)));
   const list = days.filter(d => d.logged);
   const total = list.reduce((s, d) => s + d.diff, 0);
-  return { from, days, list, total, avg: list.length ? total / list.length : 0, low: list.filter(d => d.diff < 0).length, active: list.reduce((s, d) => s + d.active, 0) };
+  return { from, to, days, list, total, avg: list.length ? total / list.length : 0, low: list.filter(d => d.diff < 0).length, active: list.reduce((s, d) => s + d.active, 0) };
 }
 
 function sumView() {
-  const { list, total, avg, low, active } = period(range);
+  const { from, to, list, total, avg, low, active } = period(range);
   let run = 0;
   const pts = [0, ...list.map(d => run += d.diff)];
   const lo = Math.min(...pts), span = (Math.max(...pts) - lo) || 1;
   const xy = pts.map((v, i) => `${4 + i / (pts.length - 1 || 1) * 328},${96 - (v - lo) / span * 88}`).join(' ');
   return `<h1>Tiến trình</h1>
+  <div class="mute">${short(from)} – ${short(to)} · hôm nay được tính từ ngày mai</div>
   <div class="seg"><button class="${range === 7 ? 'on' : ''}" onclick="range=7;render()">Tuần</button><button class="${range === 30 ? 'on' : ''}" onclick="range=30;render()">Tháng</button></div>
-  ${!list.length ? '<div class="card mute">Chưa có ngày nào nhập calo ăn vào.</div>' : `
+  ${!list.length ? '<div class="card mute">Chưa có ngày nào đã kết thúc có nhập calo ăn vào.</div>' : `
   <div class="card"><div class="mute">Tổng chênh lệch ${range} ngày</div><div class="big ${cls(total)}" data-count="${total}">${signed(total)}</div>
     <div class="stats"><div><span class="mute">TB/ngày</span><strong>${signed(avg)}</strong></div><div><span class="mute">Ngày âm</span><strong>${low}/${list.length}</strong></div><div><span class="mute">Vận động</span><strong>${fmt(active)}</strong></div></div></div>
   <button class="btn" onclick="shareImage()">Chia sẻ ảnh ${range === 7 ? 'tuần' : 'tháng'}</button>
@@ -397,7 +399,7 @@ function drawCard(n) {
   g.fillStyle = '#17171c'; g.fillRect(0, 0, 1080, 1920);
   box(80, 110, 120, 12, 6, '#fc5200');
   text(n === 7 ? 'TUẦN CỦA TÔI' : 'THÁNG CỦA TÔI', 80, 220, 64);
-  text(`${short(p.from)} – ${short(data.today)}`, 80, 285, 38, '#a5a5b0', 500);
+  text(`${short(p.from)} – ${short(p.to)}`, 80, 285, 38, '#a5a5b0', 500);
   text(signed(p.total), 80, 540, 190, p.total > 0 ? '#ff6b81' : '#35d08a');
   text(`kcal ${p.total > 0 ? 'dư' : 'âm'} trong ${p.list.length} ngày đã ghi`, 80, 610, 38, '#a5a5b0', 500);
   [['TB/ngày', signed(p.avg)], ['Ngày âm', `${p.low}/${p.list.length}`], ['Vận động', fmt(p.active)]].forEach(([k, v], i) => {
