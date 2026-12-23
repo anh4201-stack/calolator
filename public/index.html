@@ -50,6 +50,9 @@ dialog img{display:block;max-width:100%;max-height:56dvh;margin:auto;border-radi
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:10px 0;text-align:right;border-top:1px solid var(--line)}
 td:first-child,th:first-child{text-align:left}th{color:var(--mute);font-weight:600;border-top:0}
 svg text{font-size:11px;fill:var(--mute)}
+.three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.bar-bg{height:10px;background:var(--line);border-radius:9px;overflow:hidden;margin:4px 0 14px}.bar-bg i{display:block;height:100%;border-radius:9px}
+.anim .bar-bg i{animation:wide .7s ease-out}@keyframes wide{from{width:0}}
 .seg{display:flex;background:var(--line);border-radius:99px;padding:3px;margin-top:12px}
 .seg button{flex:1;padding:9px;border-radius:99px;font-weight:600}.seg button.on{background:var(--ink);color:#fff}
 @keyframes up{from{transform:translateY(60px);opacity:0}}
@@ -136,7 +139,7 @@ function modal(title, fields, onSave) {
   d.showModal();
 }
 const addMeal = () => modal('Thêm calo ăn vào',
-  `<label>Số calo<input name="kcal" type="number" inputmode="numeric" min="1" max="10000" required autofocus></label><label>Món (không bắt buộc)<input name="name" maxlength="80" placeholder="Bữa trưa"></label>`,
+  `<label>Số calo<input name="kcal" type="number" inputmode="numeric" min="1" max="10000" required autofocus></label><label>Món (không bắt buộc)<input name="name" maxlength="80" placeholder="Bữa trưa"></label>${macroFields()}`,
   (v) => send({ action: 'addMeal', day: sel, ...v }));
 const editActive = () => modal('Calo vận động',
   `<label>Tổng calo vận động trong ngày<input name="kcal" type="number" inputmode="numeric" min="0" max="10000" value="${info(sel).active}" required></label>`,
@@ -173,7 +176,7 @@ function askAI() {
     go.disabled = true;
     try {
       if (items) {
-        const list = [...out.querySelectorAll('.it')].map(r => ({ name: r.querySelector('.n').value, kcal: r.querySelector('.k').value }))
+        const list = [...out.querySelectorAll('.it')].map(r => Object.fromEntries([['name', '.n'], ['kcal', '.k'], ['protein', '.protein'], ['carb', '.carb'], ['fat', '.fat']].map(([k, c]) => [k, r.querySelector(c).value])))
           .filter(i => Number(i.kcal) > 0);
         if (!list.length) throw new Error('Không có món nào để lưu');
         if (await send({ action: 'addMeals', day, items: list })) d.close();
@@ -187,7 +190,7 @@ function askAI() {
       if (!res.items.length) throw new Error('Không nhận ra món ăn, hãy mô tả rõ hơn');
       items = res.items;
       out.innerHTML = '<p class="mute" style="margin-top:12px">Số ước tính, sửa lại nếu cần. Xóa trắng ô calo để bỏ món.</p>' + items.map(i =>
-        `<div class="it" style="display:grid;grid-template-columns:1fr 90px;gap:8px"><input class="n" aria-label="Tên món" value="${esc(i.name)}" maxlength="80"><input class="k" aria-label="Calo" type="number" inputmode="numeric" min="1" max="10000" value="${i.kcal}"></div>`).join('');
+        `<div class="it" style="border-top:1px solid var(--line);padding:6px 0"><div style="display:grid;grid-template-columns:1fr 90px;gap:8px"><input class="n" aria-label="Tên món" value="${esc(i.name)}" maxlength="80"><input class="k" aria-label="Calo" type="number" inputmode="numeric" min="1" max="10000" value="${i.kcal}"></div>${macroFields(i)}</div>`).join('');
       go.textContent = 'Lưu vào ngày ' + short(day);
     } catch (err) {
       if (err.message !== '401') alert(err.message);
@@ -195,6 +198,69 @@ function askAI() {
     } finally { go.disabled = false; }
   };
   d.showModal();
+}
+
+const GOALS = { cut: 'Giảm mỡ', maintain: 'Giữ cân', bulk: 'Tăng cơ' };
+const MACROS = [['protein', 'Đạm (protein)', '#2f6bff', 4], ['carb', 'Tinh bột (carb)', '#f5a300', 4], ['fat', 'Chất béo (fat)', '#8b5cf6', 9]];
+const phaseFor = (day) => data.phases.find(p => p.start_day <= day && (!p.end_day || p.end_day >= day));
+const macroFields = (v = {}) => `<div class="three">${[['protein', 'Đạm (g)'], ['carb', 'Carb (g)'], ['fat', 'Béo (g)']].map(([k, t]) =>
+  `<label>${t}<input class="${k}" name="${k}" type="number" inputmode="decimal" step="0.1" min="0" max="1000" value="${v[k] ?? ''}"></label>`).join('')}</div>`;
+
+function macroCard(x) {
+  const p = phaseFor(x.day);
+  const got = Object.fromEntries(MACROS.map(([k]) => [k, x.meals.reduce((s, m) => s + (Number(m[k]) || 0), 0)]));
+  const unknown = x.meals.filter(m => m.protein == null && m.carb == null && m.fat == null).length;
+  const rows = MACROS.map(([k, t, c]) => `<div class="row"><span>${t}</span><span><b>${fmt(got[k])}</b>${p ? ' / ' + fmt(p[k]) : ''} g</span></div>
+    <div class="bar-bg"><i style="width:${p && p[k] ? Math.min(100, got[k] / p[k] * 100) : 0}%;background:${c}"></i></div>`).join('');
+  let tip = '<button class="btn ghost" onclick="tab=\'settings\';render()">Đặt mục tiêu để xem gợi ý</button>';
+  if (p) {
+    const left = p.kcal - x.eaten, need = p.protein - got.protein;
+    tip = `<div class="row"><span class="mute">${GOALS[p.goal]} · mục tiêu ${fmt(p.kcal)} kcal</span><b>${left >= 0 ? 'còn ' + fmt(left) : 'vượt ' + fmt(-left)}</b></div>
+      <div class="mute" style="margin-top:6px">${need > 10 ? `Còn thiếu khoảng ${fmt(need)} g đạm. Nguồn đạm: trứng, sữa chua Hy Lạp, đậu hũ, đậu nành, ức gà, cá.`
+        : left < 0 ? 'Đã qua mục tiêu calo hôm đó, không cần ăn bù hay cắt bớt gấp.' : 'Đạm đã gần đủ, phần còn lại chia cho carb và chất béo.'}</div>`;
+  }
+  return `<div class="card"><h2>Macro</h2>${rows}${tip}${unknown ? `<div class="mute" style="margin-top:6px">${unknown} món chưa có macro nên tổng đang thấp hơn thực tế.</div>` : ''}</div>`;
+}
+
+// Gợi ý mục tiêu (mức tham khảo phổ biến cho người có tập luyện)
+function suggest(goal) {
+  const s = data.settings, w = Number(s.weight_kg);
+  const recent = data.days.filter(d => d.day >= addDays(data.today, -14) && d.day < data.today && d.active_kcal > 0);
+  const active = recent.length ? recent.reduce((a, d) => a + d.active_kcal, 0) / recent.length : 0;
+  const adj = { cut: -400, maintain: 0, bulk: 250 }[goal];
+  const kcal = Math.round(Math.max(s.resting_kcal, s.resting_kcal + active + adj) / 10) * 10;
+  const protein = Math.round(w * { cut: 2, maintain: 1.6, bulk: 1.8 }[goal]);
+  const fat = Math.round(w * { cut: 0.8, maintain: 0.9, bulk: 1 }[goal]);
+  return { kcal, protein, fat, carb: Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4)), active: Math.round(active), days: recent.length };
+}
+
+function goalCard() {
+  if (!data.settings.resting_kcal) return '';
+  return `<form class="card" id="goal"><h2>Mục tiêu theo giai đoạn</h2>
+    <label>Mục tiêu<select name="goal" required><option value="">Chọn</option>${Object.entries(GOALS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+    <label>Từ ngày<input name="start_day" type="date" value="${data.today}" required></label>
+    <label>Đến ngày (không bắt buộc)<input name="end_day" type="date"></label>
+    <label>Calo mỗi ngày<input name="kcal" type="number" inputmode="numeric" min="800" max="8000" required></label>
+    ${macroFields()}<div class="mute" id="why" style="margin-top:8px">Chọn mục tiêu để app gợi ý, bạn sửa lại được.</div><button class="btn">Lưu giai đoạn</button></form>
+  ${data.phases.length ? `<div class="card"><h2>Các giai đoạn</h2><ul>${data.phases.map(p =>
+    `<li><span><b>${GOALS[p.goal]}</b><br><span class="mute">${short(p.start_day)} – ${p.end_day ? short(p.end_day) : 'đến nay'} · ${fmt(p.kcal)} kcal · Đ ${p.protein} · C ${p.carb} · B ${p.fat}</span></span><button aria-label="Xóa" onclick="delPhase('${p.start_day}')">✕</button></li>`).join('')}</ul></div>` : ''}`;
+}
+const delPhase = (start_day) => confirm('Xóa giai đoạn này?') && send({ action: 'deletePhase', start_day });
+
+function bindGoal() {
+  const f = $('#goal');
+  if (!f) return;
+  const el = f.elements;
+  el.goal.onchange = () => {
+    if (!el.goal.value) return;
+    const g = suggest(el.goal.value);
+    for (const k of ['kcal', 'protein', 'carb', 'fat']) el[k].value = g[k];
+    $('#why').textContent = g.days ? `Tính từ calo nghỉ + vận động trung bình ${fmt(g.active)} kcal (${g.days} ngày gần đây).` : 'Chưa có dữ liệu vận động nên mới tính theo calo nghỉ, bạn có thể tăng thêm.';
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (await send({ action: 'savePhase', ...Object.fromEntries(new FormData(f)) })) alert('Đã lưu mục tiêu');
+  };
 }
 
 // Số ngày liên tiếp có ghi đồ ăn (hôm nay chưa ghi thì tính đến hôm qua)
@@ -243,8 +309,9 @@ function dayView() {
     </div>
   </div>
   <button class="btn" onclick="askAI()">✨ Ước tính bằng AI</button>
+  ${macroCard(x)}
   <div class="card"><h2>Đã ăn</h2><ul>${x.meals.length ? [...x.meals].sort((a, b) => a.id - b.id).map(m =>
-    `<li><span>${esc(m.name || 'Không tên')}</span><span><b>${fmt(m.kcal)}</b> kcal</span><button aria-label="Xóa" onclick="delMeal(${Number(m.id)})">✕</button></li>`).join('') : '<li class="mute">Chưa có mục nào</li>'}</ul></div>
+    `<li><span>${esc(m.name || 'Không tên')}${m.protein != null || m.carb != null || m.fat != null ? `<br><span class="mute">Đ ${fmt(m.protein || 0)} · C ${fmt(m.carb || 0)} · B ${fmt(m.fat || 0)} g</span>` : ''}</span><span><b>${fmt(m.kcal)}</b> kcal</span><button aria-label="Xóa" onclick="delMeal(${Number(m.id)})">✕</button></li>`).join('') : '<li class="mute">Chưa có mục nào</li>'}</ul></div>
   <div class="card"><h2>7 ngày</h2>${chart([...Array(7)].map((_, i) => info(addDays(sel, i - 6))))}<div class="mute">Cột lên là dư, cột xuống là âm.</div></div>
   <button class="fab" aria-label="Thêm calo" onclick="addMeal()">+</button>`;
 }
@@ -339,6 +406,7 @@ function shareImage() {
 function settingsView() {
   const s = data.settings;
   return `<h1>Cài đặt</h1>
+  ${goalCard()}
   <form class="card" id="set">
     <label>Giới tính<select name="sex" required><option value="">Chọn</option><option value="male" ${s.sex === 'male' ? 'selected' : ''}>Nam</option><option value="female" ${s.sex === 'female' ? 'selected' : ''}>Nữ</option></select></label>
     <label>Cân nặng (kg)<input name="weight_kg" type="number" step="0.1" min="25" max="300" value="${s.weight_kg ?? ''}" required></label>
@@ -357,6 +425,7 @@ function render() {
   const fresh = view !== lastView; lastView = view;
   $('#app').classList.toggle('anim', fresh);
   if (fresh && !matchMedia('(prefers-reduced-motion:reduce)').matches) countUp();
+  bindGoal();
   const f = $('#set');
   if (f) f.onsubmit = async (e) => {
     e.preventDefault();
