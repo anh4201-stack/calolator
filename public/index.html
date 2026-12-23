@@ -219,6 +219,7 @@ function macroCard(x) {
       <div class="mute" style="margin-top:6px">${need > 10 ? `Còn thiếu khoảng ${fmt(need)} g đạm. Nguồn đạm: trứng, sữa chua Hy Lạp, đậu hũ, đậu nành, ức gà, cá.`
         : left < 0 ? 'Đã qua mục tiêu calo hôm đó, không cần ăn bù hay cắt bớt gấp.' : 'Đạm đã gần đủ, phần còn lại chia cho carb và chất béo.'}</div>`;
   }
+  if (p && p.kcal - x.eaten >= 100) tip += '<button class="btn" onclick="askSuggest()">🍽️ Gợi ý 3 món cho phần còn lại</button>';
   return `<div class="card"><h2>Macro</h2>${rows}${tip}${unknown ? `<div class="mute" style="margin-top:6px">${unknown} món chưa có macro nên tổng đang thấp hơn thực tế.</div>` : ''}</div>`;
 }
 
@@ -261,6 +262,43 @@ function bindGoal() {
     e.preventDefault();
     if (await send({ action: 'savePhase', ...Object.fromEntries(new FormData(f)) })) alert('Đã lưu mục tiêu');
   };
+}
+
+function askSuggest() {
+  const d = $('#dlg'), day = sel, x = info(day), p = phaseFor(day);
+  const remaining = { kcal: Math.max(0, p.kcal - x.eaten) };
+  for (const [k] of MACROS) remaining[k] = Math.max(0, Math.round(p[k] - x.meals.reduce((s, m) => s + (Number(m[k]) || 0), 0)));
+  const line = (v) => `${fmt(v.kcal)} kcal · Đ ${fmt(v.protein)} · C ${fmt(v.carb)} · B ${fmt(v.fat)} g`;
+  let note = ''; try { note = localStorage.getItem('note') || ''; } catch {}
+  d.innerHTML = `<form><h2>Gợi ý món</h2><div class="mute">Còn lại: <b>${line(remaining)}</b></div>
+    <label>Ghi chú (không bắt buộc)<input name="note" maxlength="200" value="${esc(note)}" placeholder="ăn chay, không hải sản, dưới 50k…"></label>
+    <div id="out"></div><button class="btn" id="go">Gợi ý</button>
+    <button type="button" id="x" style="width:100%;padding:10px" class="mute">Đóng</button></form>`;
+  const out = d.querySelector('#out'), go = d.querySelector('#go');
+  d.querySelector('#x').onclick = () => d.close();
+  d.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = e.target.elements.note.value.trim();
+    try { localStorage.setItem('note', text); } catch {}
+    go.disabled = true; go.textContent = 'Đang nghĩ món…'; out.innerHTML = '';
+    try {
+      const { items } = await api({ remaining, text }, '/api/ai');
+      if (!items.length) throw new Error('Chưa nghĩ ra món, bấm lại thử');
+      const total = Object.fromEntries(['kcal', 'protein', 'carb', 'fat'].map(k => [k, items.reduce((s, i) => s + i[k], 0)]));
+      out.innerHTML = '<ul style="margin-top:12px">' + items.map((i, n) => `<li style="display:block"><b>${esc(i.name)}</b><div>${esc(i.portion)}</div><div class="mute">${line(i)}</div><button type="button" class="btn ghost" data-i="${n}">+ Đã ăn món này</button></li>`).join('') + `</ul><div class="mute">Cả ba: ${line(total)}. Số liệu là ước tính.</div>`;
+      out.querySelectorAll('[data-i]').forEach(b => b.onclick = async () => {
+        const i = items[b.dataset.i];
+        b.disabled = true;
+        const ok = await send({ action: 'addMeal', day, name: `${i.name} (${i.portion})`, kcal: i.kcal, protein: i.protein, fat: i.fat, carb: i.carb });
+        if (ok) b.textContent = 'Đã thêm ✓'; else b.disabled = false;
+      });
+      go.textContent = 'Gợi ý món khác';
+    } catch (err) {
+      if (err.message !== '401') alert(err.message);
+      go.textContent = 'Gợi ý';
+    } finally { go.disabled = false; }
+  };
+  d.showModal();
 }
 
 // Số ngày liên tiếp có ghi đồ ăn (hôm nay chưa ghi thì tính đến hôm qua)
