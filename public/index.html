@@ -43,7 +43,7 @@ ul{list-style:none;padding:0}li{display:flex;gap:8px;padding:12px 0;border-top:1
 li button{color:var(--mute);padding:0 4px}
 .fab{position:fixed;right:max(20px,calc(50% - 220px));bottom:calc(env(safe-area-inset-bottom) + 84px);width:60px;height:60px;border-radius:50%;background:var(--accent);color:#fff;font-size:32px;box-shadow:0 8px 20px #fc520055}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fffffff2;backdrop-filter:blur(12px);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;max-width:160px;padding:16px;color:var(--mute);font-weight:600}nav button.on{color:var(--accent);font-weight:800}
+nav button{flex:1;max-width:160px;padding:16px 4px;white-space:nowrap;font-size:14px;color:var(--mute);font-weight:600}nav button.on{color:var(--accent);font-weight:800}
 dialog{max-height:88dvh;overflow:auto;border:0;border-radius:24px 24px 0 0;padding:22px 20px calc(env(safe-area-inset-bottom) + 16px);width:100%;max-width:480px;margin:auto auto 0;color:var(--ink)}
 dialog::backdrop{background:#0007}dialog[open]{animation:up .25s ease-out}
 dialog img{display:block;max-width:100%;max-height:56dvh;margin:auto;border-radius:14px}
@@ -53,6 +53,9 @@ svg text{font-size:11px;fill:var(--mute)}
 .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 .bar-bg{height:10px;background:var(--line);border-radius:9px;overflow:hidden;margin:4px 0 14px}.bar-bg i{display:block;height:100%;border-radius:9px}
 .anim .bar-bg i{animation:wide .7s ease-out}@keyframes wide{from{width:0}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.chips button{padding:8px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:600}
+.chips button.on{background:var(--ink);border-color:var(--ink);color:#fff}
 .seg{display:flex;background:var(--line);border-radius:99px;padding:3px;margin-top:12px}
 .seg button{flex:1;padding:9px;border-radius:99px;font-weight:600}.seg button.on{background:var(--ink);color:#fff}
 @keyframes up{from{transform:translateY(60px);opacity:0}}
@@ -76,7 +79,7 @@ const store = {
   get(){ try { return localStorage.getItem('pw') || '' } catch { return this.v || '' } },
   set(v){ this.v = v; try { localStorage.setItem('pw', v) } catch {} }
 };
-let data, tab = 'day', sel, range = 7, lastView;
+let data, tab = 'day', sel, range = 7, lastView, metric = 'weight';
 
 const fmt = (n) => Math.round(n).toLocaleString('vi-VN');
 const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
@@ -443,6 +446,77 @@ function shareImage() {
   d.showModal();
 }
 
+const METRICS = { weight: ['Cân nặng', 'kg'], fat: ['Body fat', '%'], neck: ['Vòng cổ', 'cm'], chest: ['Vòng ngực', 'cm'], waist: ['Vòng bụng', 'cm'], hip: ['Vòng mông', 'cm'], arm: ['Bắp tay', 'cm'], calf: ['Bắp chân', 'cm'] };
+const dec = (n) => Number(n).toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+
+// Công thức US Navy (đơn vị cm). Thiếu số đo thì trả null
+function bodyFat(m) {
+  const { sex, height_cm: h } = data.settings;
+  if (!sex || !h || !m.waist || !m.neck || (sex === 'female' && !m.hip)) return null;
+  const girth = sex === 'male' ? m.waist - m.neck : Number(m.waist) + Number(m.hip) - m.neck;
+  if (girth <= 0) return null;
+  const density = sex === 'male'
+    ? 1.0324 - 0.19077 * Math.log10(girth) + 0.15456 * Math.log10(h)
+    : 1.29579 - 0.35004 * Math.log10(girth) + 0.221 * Math.log10(h);
+  const fat = 495 / density - 450;
+  return fat >= 3 && fat <= 60 ? Math.round(fat * 10) / 10 : null;
+}
+
+const series = (k) => data.measures.map(m => ({ day: m.day, v: k === 'fat' ? bodyFat(m) : m[k] == null ? null : Number(m[k]) })).filter(p => p.v != null);
+
+function lineChart(pts, goal) {
+  const vals = pts.map(p => p.v).concat(goal ?? []);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const t0 = Date.parse(pts[0].day), dt = Date.parse(pts.at(-1).day) - t0;
+  const x = (p) => dt ? 8 + (Date.parse(p.day) - t0) / dt * 320 : 168, y = (v) => 110 - (v - lo) / span * 88;
+  return `<svg viewBox="0 0 336 140" width="100%">
+    ${goal != null ? `<line x1="0" x2="336" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--good)" stroke-dasharray="5 5"/><text x="336" y="${y(goal) - 5}" text-anchor="end">Mục tiêu ${dec(goal)}</text>` : ''}
+    <polyline class="trend" pathLength="1" points="${pts.map(p => `${x(p)},${y(p.v)}`).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round"/>
+    ${pts.map(p => `<circle cx="${x(p)}" cy="${y(p.v)}" r="4" fill="var(--accent)"/>`).join('')}
+    <text x="0" y="135">${short(pts[0].day)}</text><text x="336" y="135" text-anchor="end">${short(pts.at(-1).day)}</text></svg>`;
+}
+
+function bodyView() {
+  const [name, unit] = METRICS[metric];
+  const pts = series(metric), goal = data.goals[metric];
+  const last = pts.at(-1), first = pts[0];
+  const change = last ? last.v - first.v : 0;
+  const left = last && goal != null ? goal - last.v : null;
+  const fat = series('fat').at(-1);
+  const latestWeight = series('weight').at(-1);
+  const missing = data.settings.sex === 'female' ? 'vòng cổ, vòng bụng và vòng mông' : 'vòng cổ và vòng bụng';
+  return `<h1>Số đo</h1>
+  <div class="card"><div class="mute">Body fat ước tính</div><div class="big">${fat ? dec(fat.v) + '%' : '—'}</div>
+    <div class="mute">${fat ? `Đo ngày ${short(fat.day)}${latestWeight ? ` · mỡ khoảng ${dec(latestWeight.v * fat.v / 100)} kg, nạc ${dec(latestWeight.v * (1 - fat.v / 100))} kg` : ''}. Sai số khoảng 3–4%.` : `Cần ${missing} trong cùng một lần đo, cùng chiều cao và giới tính ở Cài đặt.`}</div></div>
+  <button class="btn" onclick="addMeasure()">+ Ghi số đo</button>
+  <div class="chips">${Object.entries(METRICS).map(([k, [t]]) => `<button class="${metric === k ? 'on' : ''}" onclick="metric='${k}';render()">${t}</button>`).join('')}</div>
+  <div class="card"><h2>${name}</h2>${!last ? '<div class="mute">Chưa có số đo này.</div>' : `
+    <div class="stats" style="margin:0 0 12px;border:0;padding:0"><div><span class="mute">Hiện tại</span><strong>${dec(last.v)}</strong></div>
+      <div><span class="mute">Thay đổi</span><strong>${change > 0 ? '+' : ''}${dec(change)}</strong></div>
+      <div><span class="mute">Đến mục tiêu</span><strong>${left == null ? '—' : Math.abs(left) < 0.05 ? 'Đạt 🎉' : (left > 0 ? '+' : '') + dec(left)}</strong></div></div>
+    ${lineChart(pts, goal)}<div class="mute">Đơn vị: ${unit}</div>`}</div>
+  <button class="btn ghost" onclick="editGoals()">Đặt mục tiêu số đo</button>
+  ${data.measures.length ? `<div class="card"><h2>Lịch sử</h2><ul>${[...data.measures].reverse().map(m =>
+    `<li><span><b>${short(m.day)}</b><br><span class="mute">${Object.entries(METRICS).map(([k, [t]]) => { const v = k === 'fat' ? bodyFat(m) : m[k]; return v == null ? '' : `${t} ${dec(v)}`; }).filter(Boolean).join(' · ')}</span></span><button aria-label="Xóa số đo" onclick="delMeasure('${m.day}')">✕</button></li>`).join('')}</ul></div>` : ''}`;
+}
+
+const bodyInputs = (keys, values = {}) => `<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">${keys.map(k =>
+  `<label>${METRICS[k][0]} (${METRICS[k][1]})<input name="${k}" type="number" inputmode="decimal" step="0.1" value="${values[k] ?? ''}"></label>`).join('')}</div>`;
+const FIELDS = ['weight', 'neck', 'chest', 'waist', 'hip', 'arm', 'calf'];
+const addMeasure = () => modal('Ghi số đo',
+  `<label>Ngày đo<input name="day" type="date" value="${data.today}" max="${data.today}" required></label>${bodyInputs(FIELDS)}
+   <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="useWeight" value="1" checked style="width:auto;margin:0">Dùng cân nặng này để tính lại calo nghỉ</label>
+   <p class="mute" style="margin-top:8px">Đo buổi sáng, cùng một vị trí mỗi lần. Vòng bụng: nam đo ngang rốn, nữ đo chỗ nhỏ nhất.</p>`,
+  (v) => {
+    // Chỉ cập nhật calo nghỉ khi đây là lần đo mới nhất
+    const newest = data.measures.filter(m => m.weight != null).at(-1);
+    if (newest && v.day < newest.day) delete v.useWeight;
+    return send({ action: 'saveMeasure', ...v });
+  });
+const editGoals = () => modal('Mục tiêu số đo', `<p class="mute">Để trống nếu không đặt.</p>${bodyInputs(['weight', 'fat', ...FIELDS.slice(1)], data.goals)}`,
+  (v) => send({ action: 'saveBodyGoals', ...v }));
+const delMeasure = (day) => confirm('Xóa lần đo này?') && send({ action: 'deleteMeasure', day });
+
 function settingsView() {
   const s = data.settings;
   return `<h1>Cài đặt</h1>
@@ -458,10 +532,10 @@ function settingsView() {
 }
 
 function render() {
-  const views = { day: dayView, sum: sumView, settings: settingsView };
-  $('#app').innerHTML = views[tab]() + `<nav>${[['day','Hôm nay'],['sum','Tiến trình'],['settings','Cài đặt']].map(([k, t]) =>
+  const views = { day: dayView, sum: sumView, body: bodyView, settings: settingsView };
+  $('#app').innerHTML = views[tab]() + `<nav>${[['day','Hôm nay'],['sum','Tiến trình'],['body','Số đo'],['settings','Cài đặt']].map(([k, t]) =>
     `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';render()">${t}</button>`).join('')}</nav>`;
-  const view = [tab, sel, range].join();
+  const view = [tab, sel, range, metric].join();
   const fresh = view !== lastView; lastView = view;
   $('#app').classList.toggle('anim', fresh);
   if (fresh && !matchMedia('(prefers-reduced-motion:reduce)').matches) countUp();
