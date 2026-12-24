@@ -8,6 +8,11 @@ const num = (v, min, max) => {
 
 // Macro (gam) là tùy chọn: để trống nghĩa là chưa biết
 const gram = (v) => v === '' || v == null ? null : Math.round(num(v, 0, 1000) * 10) / 10;
+// Số đo cơ thể và khoảng giá trị hợp lệ (kg, cm)
+const BODY = { weight: [25, 300], chest: [40, 200], waist: [40, 200], hip: [40, 200], calf: [15, 80], arm: [15, 80], neck: [20, 80] };
+const bodyValues = (src, extra = {}) => Object.fromEntries(Object.entries({ ...BODY, ...extra })
+  .filter(([k]) => src[k] !== '' && src[k] != null)
+  .map(([k, [min, max]]) => [k, Math.round(num(src[k], min, max) * 10) / 10]));
 const macros = (i) => ({ protein: gram(i.protein), fat: gram(i.fat), carb: gram(i.carb) });
 
 export default async function handler(req, res) {
@@ -18,7 +23,9 @@ export default async function handler(req, res) {
       const [settings] = await db('settings?id=eq.1');
       const days = await db('days?select=*,meals(id,name,kcal,protein,fat,carb,created_at)&order=day.desc&limit=400');
       const phases = await db('phases?order=start_day.desc');
-      return res.json({ today: today(), settings, days, phases });
+      const measures = await db('measures?order=day.asc&limit=1000');
+      const [goalRow] = await db('body_goals?id=eq.1');
+      return res.json({ today: today(), settings, days, phases, measures, goals: goalRow?.goals || {} });
     }
     if (req.method !== 'POST') return res.status(405).end();
 
@@ -47,6 +54,26 @@ export default async function handler(req, res) {
       await db('settings?id=eq.1', { method: 'PATCH', body: { sex: b.sex, weight_kg: w, height_cm: h, age: a, resting_kcal: resting } });
       // Cập nhật hôm nay và các ngày chưa có calo nghỉ; ngày cũ giữ nguyên
       await db(`days?or=(day.eq.${today()},resting_kcal.eq.0)`, { method: 'PATCH', body: { resting_kcal: resting } });
+    } else if (b.action === 'saveMeasure') {
+      if (!isDay(b.day) || b.day > today()) throw new RangeError('Ngày không hợp lệ');
+      const values = bodyValues(b);
+      if (!Object.keys(values).length) throw new RangeError('Nhập ít nhất một số đo');
+      // Chỉ ghi đè những ô được nhập
+      await db('measures?on_conflict=day', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { day: b.day, ...values } });
+      if (b.useWeight && values.weight) {
+        const [s] = await db('settings?id=eq.1');
+        if (s?.sex && s.height_cm && s.age) {
+          const resting = Math.round(10 * values.weight + 6.25 * s.height_cm - 5 * s.age + (s.sex === 'male' ? 5 : -161));
+          await db('settings?id=eq.1', { method: 'PATCH', body: { weight_kg: values.weight, resting_kcal: resting } });
+          await db(`days?day=eq.${today()}`, { method: 'PATCH', body: { resting_kcal: resting } });
+        }
+      }
+    } else if (b.action === 'deleteMeasure') {
+      if (!isDay(b.day)) throw new RangeError('Ngày không hợp lệ');
+      await db(`measures?day=eq.${b.day}`, { method: 'DELETE' });
+    } else if (b.action === 'saveBodyGoals') {
+      const goals = bodyValues(b, { fat: [3, 60] });
+      await db('body_goals?on_conflict=id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: 1, goals } });
     } else if (b.action === 'savePhase') {
       const end = b.end_day || null;
       if (!isDay(b.start_day) || (end && (!isDay(end) || end < b.start_day))) throw new RangeError('Ngày không hợp lệ');
