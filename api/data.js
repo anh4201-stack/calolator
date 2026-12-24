@@ -25,7 +25,8 @@ export default async function handler(req, res) {
       const phases = await db('phases?order=start_day.desc');
       const measures = await db('measures?order=day.asc&limit=1000');
       const [goalRow] = await db('body_goals?id=eq.1');
-      return res.json({ today: today(), settings, days, phases, measures, goals: goalRow?.goals || {} });
+      const workouts = await db('workouts?order=day.desc,id.desc&limit=1000');
+      return res.json({ today: today(), settings, workouts, days, phases, measures, goals: goalRow?.goals || {} });
     }
     if (req.method !== 'POST') return res.status(405).end();
 
@@ -74,6 +75,22 @@ export default async function handler(req, res) {
     } else if (b.action === 'saveBodyGoals') {
       const goals = bodyValues(b, { fat: [3, 60] });
       await db('body_goals?on_conflict=id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: 1, goals } });
+    } else if (b.action === 'saveWorkout') {
+      if (!isDay(b.day) || b.day > today()) throw new RangeError('Ngày không hợp lệ');
+      if (!['light', 'medium', 'hard'].includes(b.intensity)) throw new RangeError('Chọn cường độ');
+      if (!Array.isArray(b.exercises) || !b.exercises.length || b.exercises.length > 30) throw new RangeError('Buổi tập cần từ 1 đến 30 bài');
+      const exercises = b.exercises.map(e => {
+        const name = String(e.name || '').trim().slice(0, 60);
+        if (!name || !Array.isArray(e.sets) || !e.sets.length || e.sets.length > 30) throw new RangeError('Bài tập không hợp lệ');
+        return { name, sets: e.sets.map(s => ({ kg: Math.round(num(s.kg || 0, 0, 1000) * 100) / 100, reps: Math.round(num(s.reps, 1, 500)) })) };
+      });
+      const row = { day: b.day, name: String(b.name || '').slice(0, 60), minutes: Math.round(num(b.minutes, 1, 600)),
+        intensity: b.intensity, kcal: Math.round(num(b.kcal, 0, 5000)), exercises };
+      await ensureDay(b.day);
+      if (b.id) await db(`workouts?id=eq.${Math.trunc(num(b.id, 1, 1e15))}`, { method: 'PATCH', body: row });
+      else await db('workouts', { method: 'POST', body: row });
+    } else if (b.action === 'deleteWorkout') {
+      await db(`workouts?id=eq.${Math.trunc(num(b.id, 1, 1e15))}`, { method: 'DELETE' });
     } else if (b.action === 'savePhase') {
       const end = b.end_day || null;
       if (!isDay(b.start_day) || (end && (!isDay(end) || end < b.start_day))) throw new RangeError('Ngày không hợp lệ');
